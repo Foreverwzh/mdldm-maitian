@@ -125,7 +125,7 @@ const SUBMIT_PAGES = {
   instagram: [/instagram\.com/, `!!document.querySelector('[role=dialog] [contenteditable=true]')`],
   threads: [/threads\.(com|net)/, `!![...document.querySelectorAll('div[role=dialog]')].find(d=>d.querySelector('[contenteditable=true]')&&d.querySelector('video'))`],
   youtube: [/studio\.youtube\.com/, `!!document.querySelector('ytcp-uploads-dialog')`],
-  x: [/(x|twitter)\.com/, `!!document.querySelector('[data-testid=tweetTextarea_0]')`],
+  x: [/(x|twitter)\.com/, `!!(document.querySelector('[data-testid=tweetTextarea_0]') || document.querySelector('[role=dialog] textarea'))`],
 };
 const refuse = (m) => Object.assign(new Error(m), { quiet: true });   // 拒绝提交是正常保护，不发飞书
 // 查重抛错，或 YouTube 列表根本没读到：停在待你点发布，不当成「没有重复」继续上传。

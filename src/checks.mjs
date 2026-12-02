@@ -4,46 +4,67 @@ import { SITE } from './site.mjs';
 
 const firstLine = (t) => t.split('\n')[0].trim();
 
-// X：定时列表和个人主页里有没有这条
+const X_PROFILE_LINK = `(document.querySelector('a[data-testid=AppTabBar_Profile_Link]') || [...document.querySelectorAll('nav a[href], header a[href]')].find(a => /^(个人资料|個人資料|Profile)$/i.test((a.getAttribute('aria-label') || a.innerText || '').trim())))`;
+const X_BOX = `(document.querySelector('[data-testid=tweetTextarea_0]') || document.querySelector('[role=dialog] textarea'))`;
+const X_BTN = `(document.querySelector('[data-testid=tweetButton]') || [...document.querySelectorAll('[role=dialog] button')].find(b => /^(发帖|發帖|Post|安排表|Schedule|预排期|預排期)$/i.test((b.innerText || '').trim())))`;
+
+// X：定时列表和个人主页里有没有这条（兼容旧版 React Native Web 与新版 xds）
 export async function xExisting(text) {
   const first = firstLine(text);
   const scheduled = await withTab('https://x.com/compose/post/unsent/scheduled', async (id) => {
     let t = '';
     for (let i = 0; i < 10 && !t; i++) { await sleep(3000); t = await evaluate(id, `(document.querySelector('[role=dialog]')||{innerText:''}).innerText`); }
-    return { has: t.includes(first), when: (t.match(/Will send on[^\n]*/) || [''])[0] };
+    return { has: t.includes(first), when: (t.match(/Will send on[^\n]*|(?:将于|將於)[^\n]*(?:发送|發送)/) || [''])[0] };
   }, { wait: 2000 });
   if (scheduled.has) return { state: 'scheduled', detail: scheduled.when };
   const posted = await withTab('https://x.com/home', async (id) => {
-    const me = await evaluate(id, `(document.querySelector('a[data-testid=AppTabBar_Profile_Link]')||{}).href||''`);
+    const me = await evaluate(id, `(${X_PROFILE_LINK}||{}).href||''`);
     if (!me) return null;
     await evaluate(id, `(location.href=${JSON.stringify(me)},1)`); await sleep(8000);
-    return evaluate(id, `(()=>{const a=[...document.querySelectorAll('article')].find(a=>((a.querySelector('[data-testid=tweetText]')||{}).innerText||'').trim().startsWith(${JSON.stringify(first)}));if(!a)return null;const t=a.querySelector('time');return t&&t.parentElement.href})()`);
+    return evaluate(id, `(()=>{
+      const first=${JSON.stringify(first)};
+      const a=[...document.querySelectorAll('article')].find(a=>{
+        const tt=a.querySelector('[data-testid=tweetText]');
+        const txt=((tt?tt.innerText:a.innerText)||'').trim();
+        return tt?txt.startsWith(first):txt.includes(first);
+      });
+      if(!a)return null;
+      const t=a.querySelector('time');
+      if(t&&t.parentElement&&t.parentElement.href)return t.parentElement.href;
+      const l=[...a.querySelectorAll('a[href*="/status/"]')].find(x=>/\\/status\\/\\d+$/.test(x.pathname));
+      return l?l.href:null;
+    })()`);
   });
   return posted ? { state: 'published', detail: posted, url: posted } : null;
 }
 
-// X：视频处理完后核对文案和定时，点一次 Schedule，再去定时列表确认
+// X：视频处理完后核对文案和定时，点一次提交按钮，再去定时列表/主页确认
 export async function xSubmit(tabId, text, scheduleIso) {
-  const BOX = `document.querySelector('[data-testid=tweetTextarea_0]')`, BTN = `document.querySelector('[data-testid=tweetButton]')`;
   for (let i = 0; i < 180; i++) {   // 最多等 30 分钟（视频处理）
-    const s = await evaluate(tabId, `(()=>{const b=${BTN};return {box:!!${BOX},dlg:/compose\\/post/.test(location.href),ok:!!b&&b.getAttribute('aria-disabled')!=='true'&&!b.disabled}})()`).catch(() => null);
+    const s = await evaluate(tabId, `(()=>{const b=${X_BTN};return {box:!!${X_BOX},dlg:/compose\\/post/.test(location.href),ok:!!b&&b.getAttribute('aria-disabled')!=='true'&&!b.disabled}})()`).catch(() => null);
     if (s && (!s.box || !s.dlg)) return { ok: false, reason: 'X 发帖框不见了（页面被关或跳走），要重建' };
     if (s && s.ok) break;
     if (i === 179) return { ok: false, reason: 'X 视频处理超过 30 分钟，按钮一直不可点' };
     await sleep(10000);
   }
-  const got = await evaluate(tabId, `${BOX}.innerText`);
+  const got = await evaluate(tabId, `(()=>{const e=${X_BOX};return e?('value' in e && e.value!==undefined?e.value:e.innerText):''})()`);
   if (got.replace(/\s+/g, '') !== text.replace(/\s+/g, '')) return { ok: false, reason: 'X 发帖框里的文案和 publish.json 不一致' };
   if (scheduleIso) {
     const d = new Date(scheduleIso), tz = { timeZone: 'Asia/Shanghai' };
-    const day = new Intl.DateTimeFormat('en-US', { ...tz, month: 'short', day: 'numeric', year: 'numeric' }).format(d);
-    const hm = new Intl.DateTimeFormat('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
-    const sched = await evaluate(tabId, `(document.body.innerText.match(/Will send on[^\\n]*/)||[''])[0]`);
-    if (!sched.includes(day) || !sched.includes(hm)) return { ok: false, reason: `X 定时不对：页面是「${sched || '没设'}」，应该是 ${day} ${hm}` };
-    const label = await evaluate(tabId, `${BTN}.innerText.trim()`);
-    if (label !== 'Schedule') return { ok: false, reason: `X 按钮是「${label}」不是 Schedule，没点` };
+    const dayEn = new Intl.DateTimeFormat('en-US', { ...tz, month: 'short', day: 'numeric', year: 'numeric' }).format(d);
+    const hmEn = new Intl.DateTimeFormat('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
+    const bj = new Date(Date.parse(scheduleIso) + 8 * 3600e3);
+    const dayCn = `${bj.getUTCFullYear()}年${bj.getUTCMonth() + 1}月${bj.getUTCDate()}日`;
+    const hm24 = `${String(bj.getUTCHours()).padStart(2, '0')}:${String(bj.getUTCMinutes()).padStart(2, '0')}`;
+    const hm24Short = `${bj.getUTCHours()}:${String(bj.getUTCMinutes()).padStart(2, '0')}`;
+    const sched = await evaluate(tabId, `((document.querySelector('[role=dialog]')||document.body).innerText.match(/Will send on[^\\n]*|(?:将于|將於)[^\\n]*(?:发送|發送)/)||[''])[0]`);
+    const matchEn = sched.includes(dayEn) && sched.includes(hmEn);
+    const matchCn = sched.includes(dayCn) && (sched.includes(hm24) || sched.includes(hm24Short));
+    if (!matchEn && !matchCn) return { ok: false, reason: `X 定时不对：页面是「${sched || '没设'}」，应该是 ${dayCn} ${hm24}（${dayEn} ${hmEn}）` };
+    const label = await evaluate(tabId, `(${X_BTN}||{}).innerText?.trim()||''`);
+    if (!/^(Schedule|安排表|预排期|預排期|排程)$/i.test(label)) return { ok: false, reason: `X 按钮是「${label}」不是定时提交按钮，没点` };
   }
-  await evaluate(tabId, `${BTN}.click()`);
+  await evaluate(tabId, `${X_BTN}.click()`);
   await sleep(6000);
   const after = await xExisting(text);
   if (after) return { ok: true, ...after };
