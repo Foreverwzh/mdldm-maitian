@@ -20,7 +20,10 @@ export async function validateProject(dir) {
       if (first === 'mdat') errors.push(`成片 ${b.video} 不是 faststart（moov 在文件尾），用 ffmpeg -c copy -movflags +faststart 重新封装`);
     } catch (e) { warnings.push(`成片头部读取失败：${e.message}`); }
   }
-  const lines = [`工程：${b.name}（${b.id}）`];
+  const mediaInfo = b.mediaType === 'images' || (!b.video && (b.images || []).length)
+    ? `图文（${(b.images || []).length} 张）`
+    : `视频（${b.video || '无'}）`;
+  const lines = [`工程：${b.name}（${b.id}） · ${mediaInfo}`];
   for (const [id, p] of Object.entries(b.platforms || {})) {
     const spec = PLATFORMS[id]; if (!spec || p.skip) continue;
     lines.push(`  ${spec.name}：${Object.keys(spec.fields).map(k => `${k} ${len(p[k])}/${spec.fields[k][1]}`).join('，')}；封面 ${(p.covers || []).join('+') || '无'}`);

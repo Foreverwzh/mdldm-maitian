@@ -6,11 +6,13 @@
 //  - 快速隧道（默认）：没配 config.tunnel 时用 trycloudflare.com，不用账号，但每次重启地址都会变。
 import { spawn } from 'child_process';
 import fs from 'fs'; import path from 'path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { notify, config } from './feishu.mjs';
 import { publicBoardUrl, publishTunnelAddress } from './tunnel-url.mjs';
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const OUT = path.join(ROOT, 'data', 'tunnel.json');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DATA_DIR = process.env.MAITIAN_DATA_DIR
+  || (process.env.MAITIAN_DB ? path.dirname(path.resolve(process.env.MAITIAN_DB)) : path.join(ROOT, 'data'));
+const OUT = process.env.MAITIAN_TUNNEL || path.join(DATA_DIR, 'tunnel.json');
 
 const main = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (main) {

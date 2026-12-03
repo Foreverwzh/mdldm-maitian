@@ -132,15 +132,31 @@ const IG_USER = `(()=>{const i=[...document.querySelectorAll('a[href] img[alt]')
 const igHead = (caption) => [...firstLine(caption)].slice(0, 30).join('');
 
 // Instagram：定时内容页（/scheduled_content/，按周显示）里有没有这一期。从本周往后翻到定时所在那周
-// 定时中的 Reels 不在主页列表里（2026-11-15 麦田开源这期发现），查重必须先看这里
+// 定时中的 Reels 不在主页列表里（2026-11-15 麦田开源这期发现），查重必须先看这里；
+// 若当前为未切专业号的普通个人号，/scheduled_content/ 会提示「很抱歉，无法访问此页面」：未设定时则跳过定时查重。
 export async function igScheduled(caption, scheduleIso) {
   const head = igHead(caption);
   const weeks = scheduleIso ? Math.max(0, Math.ceil((Date.parse(scheduleIso) - Date.now()) / (7 * 86400e3))) + 1 : 2;
   return withTab('https://www.instagram.com/scheduled_content/', async (id) => {
     let n = -1;
+    let unavailable = false;
     for (let w = 0; w <= Math.min(weeks, 12); w++) {
       if (w) { if (!await click(id, `[...document.querySelectorAll('main [role=button],main button')].find(b=>(b.getAttribute('aria-label')||b.innerText).trim()==='下周'||/next week/i.test(b.getAttribute('aria-label')||''))`)) break; }
-      for (let i = 0; i < 6; i++) { await sleep(2500); n = await evaluate(id, `(()=>{const m=document.querySelector('main');if(!m||!/周视图|Week/.test(m.innerText))return -1;return m.innerText.split(${JSON.stringify(head)}).length-1})()`).catch(() => -1); if (n >= 0) break; }
+      for (let i = 0; i < 6; i++) {
+        await sleep(2500);
+        const res = await evaluate(id, `(()=>{const b=(document.body&&document.body.innerText)||'';
+          if(/很抱歉，无法访问此页面|此页面无法访问|链接可能已损坏|Sorry, this page isn.t available|broken link/i.test(b)) return {unavailable:true};
+          const m=document.querySelector('main');
+          if(!m||!/周视图|Week/.test(m.innerText)) return {n:-1};
+          return {n:m.innerText.split(${JSON.stringify(head)}).length-1}})()`).catch(() => ({ n: -1 }));
+        if (res && res.unavailable) { unavailable = true; break; }
+        n = res ? res.n : -1;
+        if (n >= 0) break;
+      }
+      if (unavailable) {
+        if (scheduleIso) throw new Error('该 Instagram 账号尚未切换为专业账号（创作者/商业账号），无法访问定时内容页');
+        return null;
+      }
       if (n < 0) throw new Error('Instagram 定时内容页没打开（没登录或页面改版）');
       if (n > 0) return { state: 'scheduled', detail: n > 1 ? `定时内容里有 ${n} 条同标题，可能发重了` : '定时内容里已有这一期', count: n };
     }
@@ -148,7 +164,7 @@ export async function igScheduled(caption, scheduleIso) {
   }, { wait: 6000 });
 }
 
-// Instagram：先看定时内容，再看自己主页 Reels 列表（逐条打开最近几条，配文第一行对得上就算）
+// Instagram：先看定时内容，再看自己主页 Reels / 帖子列表（逐条打开最近几条，配文第一行对得上就算）
 export async function igExisting(caption, scheduleIso) {
   const head = igHead(caption);
   const sch = await igScheduled(caption, scheduleIso);
@@ -157,14 +173,26 @@ export async function igExisting(caption, scheduleIso) {
     let u = null;
     for (let i = 0; i < 10 && !u; i++) { u = await evaluate(id, IG_USER).catch(() => null); if (!u) await sleep(2000); }
     if (!u) throw new Error('Instagram 没登录或页面没打开');
-    await evaluate(id, `(location.href='/${u}/reels/',1)`);
-    let hrefs = [];
-    for (let i = 0; i < 10 && !hrefs.length; i++) { await sleep(2500); hrefs = await evaluate(id, `[...new Set([...document.querySelectorAll('a[href*="/reel/"]')].map(a=>a.getAttribute('href').replace(/^.*?(\\/reel\\/[^/]+\\/).*$/,'$1')))].slice(0,4)`).catch(() => []); }
-    for (const h of hrefs) {
-      await evaluate(id, `(location.href='${h}',1)`);
-      for (let i = 0; i < 8; i++) {
+    const seen = new Set();
+    for (const tabPath of [`/${u}/reels/`, `/${u}/`]) {
+      await evaluate(id, `(location.href=${JSON.stringify(tabPath)},1)`);
+      let hrefs = [];
+      for (let i = 0; i < 6 && !hrefs.length; i++) {
         await sleep(2000);
-        if (await evaluate(id, `document.body.innerText.includes(${JSON.stringify(head)})`).catch(() => false)) return { state: 'published', detail: 'Instagram 上已有这一期', url: `https://www.instagram.com${h}` };
+        const st = await evaluate(id, `(()=>{const links=[...new Set([...document.querySelectorAll('a[href*="/reel/"],a[href*="/p/"]')].map(a=>a.getAttribute('href').replace(/^.*?(\\/(?:reel|p)\\/[^/]+\\/).*$/,'$1')))].slice(0,4);
+          const empty=/分享照片|还没有帖子|尚无帖子|No Posts Yet|Share Photos|暂无内容/i.test(document.body.innerText||'');
+          return {links, empty};})()`).catch(() => ({ links: [], empty: false }));
+        hrefs = st.links || [];
+        if (!hrefs.length && st.empty) break;
+      }
+      for (const h of hrefs) {
+        if (seen.has(h)) continue;
+        seen.add(h);
+        await evaluate(id, `(location.href=${JSON.stringify(h)},1)`);
+        for (let i = 0; i < 6; i++) {
+          await sleep(2000);
+          if (await evaluate(id, `document.body.innerText.includes(${JSON.stringify(head)})`).catch(() => false)) return { state: 'published', detail: 'Instagram 上已有这一期', url: `https://www.instagram.com${h}` };
+        }
       }
     }
     return null;
@@ -233,7 +261,7 @@ export async function threadsSubmit(tabId, text, scheduleIso) {
   if (!await evaluate(tabId, `!!(${DLG})`).catch(() => false)) return { ok: false, reason: 'Threads 发帖窗口不见了（页面被关或刷新），要重新填' };
   const norm = (t) => String(t || '').replace(/\s+/g, '');
   if (norm(await evaluate(tabId, `(${DLG}).querySelector('[contenteditable=true]').innerText`)) !== norm(text)) return { ok: false, reason: 'Threads 正文和 publish.json 不一致' };
-  if (!await evaluate(tabId, `!!(${DLG}).querySelector('video')`)) return { ok: false, reason: 'Threads 发帖窗口里没有视频' };
+  if (!await evaluate(tabId, `!!(${DLG}).querySelector('video, img')`)) return { ok: false, reason: 'Threads 发帖窗口里没有视频或图片' };
   const BTN = `[...(${DLG}).querySelectorAll('div[role=button],button')].filter(e=>e.getClientRects().length&&/^(发布|Post)$/.test(e.innerText.trim())).at(-1)`;
   if (!await evaluate(tabId, `!!(${BTN})&&(${BTN}).getAttribute('aria-disabled')!=='true'`)) return { ok: false, reason: 'Threads 找不到可点的「发布」按钮，没点' };
   await click(tabId, BTN);

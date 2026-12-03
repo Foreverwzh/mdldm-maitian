@@ -5,7 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initAccountTraffic } from './account-traffic.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DB_PATH = process.env.MAITIAN_DB || path.join(ROOT, 'data', 'hub.db');
+export const DATA_DIR = process.env.MAITIAN_DATA_DIR
+  || (process.env.MAITIAN_DB ? path.dirname(path.resolve(process.env.MAITIAN_DB)) : path.join(ROOT, 'data'));
+const DB_PATH = process.env.MAITIAN_DB || path.join(DATA_DIR, 'hub.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
@@ -36,7 +38,7 @@ for (const name of ['published_at', 'published_title']) {
   if (!taskColumns.has(name)) db.exec(`ALTER TABLE tasks ADD COLUMN ${name} TEXT`);
 }
 const now = () => new Date().toISOString();
-export const NAMES = { bilibili: 'B站', xhs: '小红书', douyin: '抖音', channels: '视频号', kuaishou: '快手', youtube: 'YouTube', x: 'X', instagram: 'Instagram', threads: 'Threads', wechat: '公众号', zsz: '知识站' };
+export const NAMES = { bilibili: 'B站', xhs: '小红书', douyin: '抖音', channels: '视频号', kuaishou: '快手', youtube: 'YouTube', x: 'X', instagram: 'Instagram', threads: 'Threads', tiktok: 'TikTok', wechat: '公众号', zsz: '知识站' };
 // 已经到位、不允许再跑的状态（防重）
 export const LOCKED = ['filled', 'awaiting_user', 'scheduled', 'published'];
 export const STATE_CN = { planned: '计划中', pending: '等待', running: '进行中', filled: '已填好', awaiting_user: '待你点发布', scheduled: '已定时', published: '已发布', failed: '异常', not_logged_in: '未登录', stopped: '已停止', skipped: '跳过' };

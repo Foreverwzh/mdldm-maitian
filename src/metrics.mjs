@@ -99,11 +99,11 @@ export const collectors = {
     return { views: sum('views'), likes: sum('likes'), comments: sum('comments'), favorites: sum('favorites'), shares: sum('shares'),
       extra: { 视频帖播放: v?.views ?? null, 长文播放: a?.views ?? null } };
   },
-  async instagram({ url }) {   // 在自己登录的页面里读这条 Reels 的作品信息（播放、赞、评论、转发）
-    const sc = idOf(url, /\/reel\/([\w-]+)/); if (!sc) return null;
+  async instagram({ url }) {   // 在自己登录的页面里读这条 Reels 或图集帖的作品信息（播放、赞、评论、转发）
+    const sc = idOf(url, /\/(?:reel|p)\/([\w-]+)/); if (!sc) return null;
     const m = await withTab(url, (t) => evaluate(t, `(async()=>{const A='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';let pk=0n;for(const c of ${J(sc)})pk=pk*64n+BigInt(A.indexOf(c));
       const r=await fetch('/api/v1/media/'+pk+'/info/',{credentials:'include',headers:{'X-IG-App-ID':'936619743392459'}});if(!r.ok)return null;const it=((await r.json()).items||[])[0];
-      return it?{views:it.play_count??it.ig_play_count,likes:it.like_count,comments:it.comment_count,shares:it.reshare_count}:null})()`), { wait: 6000 });
+      return it?{views:it.play_count??it.ig_play_count??null,likes:it.like_count,comments:it.comment_count,shares:it.reshare_count}:null})()`), { wait: 6000 });
     return m && { views: m.views ?? null, likes: m.likes ?? null, comments: m.comments ?? null, shares: m.shares ?? null };
   },
   async threads({ url }) {   // 串文页底部的赞、回复、转发、分享（数字为 0 时不显示）；网页上看不到播放数，留空
@@ -111,6 +111,26 @@ export const collectors = {
     const m = await withTab(url, (t) => evaluate(t, thActionsJs), { wait: 8000 });
     if (!m) return null;
     return { views: null, likes: num(m.likes), comments: num(m.comments), shares: num(m.reposts), extra: { 分享: num(m.shares) } };
+  },
+  async tiktok({ url, p }) {   // 只读 TikTok Studio 作品管理页里的单条统计
+    const id = idOf(url, /\/video\/(\d+)/);
+    const captionHead = String((p && (p.caption || p.body || p.title)) || '').split('\n')[0].trim().slice(0, 25);
+    const row = await withTab('https://www.tiktok.com/tiktokstudio/content', async (t) => {
+      for (let i = 0; i < 8; i++) {
+        await sleep(2500);
+        const r = await evaluate(t, `(()=>{const id=${J(id)}, head=${J(captionHead)};
+          const rows=[...document.querySelectorAll('tr,[role=row],[data-tt*="post"]')];
+          const hit=rows.find(el=>{const txt=(el.innerText||'').trim(); const a=el.querySelector('a[href*="/video/"]');
+            return (id && a && a.href.includes(id)) || (head && txt.includes(head));});
+          if(!hit) return null;
+          const nums=[...hit.querySelectorAll('td,[role=cell],span')].map(e=>(e.innerText||'').trim()).filter(s=>/^[\\d,.]+\\s*[KM万亿]?$/i.test(s));
+          return nums.slice(-4);})()`).catch(() => null);
+        if (r && r.length) return r;
+      }
+      return null;
+    }, { wait: 8000 });
+    if (!row || !row.length) return null;
+    return { views: num(row[0]), likes: num(row[1]), comments: num(row[2]), shares: num(row[3]) };
   },
   async zsz({ url, p }) {
     const id = idOf(url, /courseId=(\w+)/);

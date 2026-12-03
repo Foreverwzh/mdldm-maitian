@@ -10,7 +10,10 @@ const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 let FILE = null, sessions = {}, pending = null, sends = [];
 
 export function initLogin(root) {
-  FILE = path.join(root, 'data', 'sessions.json');
+  const dataDir = process.env.MAITIAN_DATA_DIR
+    || (process.env.MAITIAN_DB ? path.dirname(path.resolve(process.env.MAITIAN_DB)) : path.join(root, 'data'));
+  fs.mkdirSync(dataDir, { recursive: true });
+  FILE = path.join(dataDir, 'sessions.json');
   try { sessions = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { sessions = {}; }
 }
 const save = () => { const now = Date.now(); for (const k in sessions) if (sessions[k].exp < now) delete sessions[k]; fs.writeFileSync(FILE, JSON.stringify(sessions), { mode: 0o600 }); };

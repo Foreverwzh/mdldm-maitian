@@ -76,6 +76,17 @@ export const followerCollectors = {
     }, { wait: 6000 });
     const total = num(n); return total != null && { total, history: [] };
   },
+  async tiktok() {   // 读 TikTok Studio 首页粉丝数
+    const n = await withTab('https://www.tiktok.com/tiktokstudio', async (t) => {
+      for (let i = 0; i < 8; i++) {
+        await sleep(2500);
+        const v = await evaluate(t, `(document.body.innerText.match(/(?:Followers|粉丝)\\s*\\n?\\s*([\\d,.]+\\s*[万KM]?)|([\\d,.]+\\s*[万KM]?)\\s*(?:Followers|粉丝)/i)||[]).slice(1).find(Boolean)||''`).catch(() => '');
+        if (v) return v;
+      }
+      return '';
+    }, { wait: 8000 });
+    const total = num(n); return total != null && { total, history: [] };
+  },
   async zsz() {   // 知识站的「粉丝」= 注册用户
     if (!SITE || SITE.salesOnly) return null;
     const r = await withTab(SITE.admin, (t) => evaluate(t, `${get(SITE.dashboardApi)}.then(x=>({total:x.funnel.totalRegistered,trend:x.registrationTrend||[]}))`));
@@ -102,7 +113,7 @@ export async function collectFollowers(only, skip = []) {
   const out = {}, off = new Set([...(config.disabled || []), ...skip]);
   const optedIn = new Set((config.batches || []).flat());
   for (const [p, fn] of Object.entries(followerCollectors)) {
-    if ((p === 'kuaishou' && !optedIn.has('kuaishou')) || (p === 'zsz' && SITE?.salesOnly) || (only && !only.includes(p)) || off.has(p)) continue;
+    if (((p === 'kuaishou' || p === 'tiktok') && !optedIn.has(p)) || (p === 'zsz' && SITE?.salesOnly) || (only && !only.includes(p)) || off.has(p)) continue;
     try { const r = await fn(); if (!r) { out[p] = '没读到'; continue; } const n = saveFollowers(p, r); out[p] = { total: r.total, backfilled: n }; }
     catch (e) { out[p] = '出错：' + e.message.slice(0, 80); }
   }
