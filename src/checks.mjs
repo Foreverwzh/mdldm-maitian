@@ -71,16 +71,32 @@ export async function xSubmit(tabId, text, scheduleIso) {
   return { ok: false, reason: 'X 点了提交，但定时列表和主页里都没找到这条，请人工看一眼（不要再点第二次）' };
 }
 
-// YouTube：Studio 列表里同标题的行
+// YouTube：Studio 列表里同标题的行（同时扫描长视频 /videos/upload 与 Shorts /videos/short）
 export async function ytRows(title) {
   return withTab('https://studio.youtube.com/', async (id) => {
     const url = await evaluate(id, `location.href`);
     const m = url.match(/channel\/([^/?]+)/); if (!m) return null;
-    await evaluate(id, `(location.href='https://studio.youtube.com/channel/${m[1]}/videos/upload',1)`);
-    // Studio 列表加载很慢：等到出现行（最多 60 秒），否则会误读成 0 条（2026-11-12 第 37 期）
-    for (let i = 0; i < 12; i++) { await sleep(5000); if (await evaluate(id, `document.querySelectorAll('ytcp-video-row').length`).catch(() => 0)) break; }
-    // 只取状态和日期，不要简介
-    return evaluate(id, `[...document.querySelectorAll('ytcp-video-row')].filter(r=>r.innerText.includes(${JSON.stringify(title)})).map(r=>{const t=r.innerText.replace(/\\s+/g,' ');const st=(t.match(/已安排|定时|首播|公开|不公开|私享|草稿|待处理/g)||[]).join('/');const d=(t.match(/\\d{4}年\\d+月\\d+日/)||[''])[0];const a=r.querySelector('a[href*="/video/"]');return (st||'状态未知')+(d?' '+d:'')+(a?' https://youtu.be/'+a.href.split('/video/')[1].split('/')[0]:'')})`);
+    const found = [];
+    const seen = new Set();
+    let loadedTabs = 0;
+    for (const sub of ['videos/upload', 'videos/short']) {
+      await evaluate(id, `(location.href='https://studio.youtube.com/channel/${m[1]}/${sub}',1)`);
+      // Studio 列表加载较慢：等到出现行或明确空列表提示（最多 35 秒），避免误读或空表死等 60 秒
+      let loaded = false;
+      for (let i = 0; i < 14; i++) {
+        await sleep(2500);
+        loaded = await evaluate(id, `location.pathname.includes(${JSON.stringify('/' + sub)}) && (document.querySelectorAll('ytcp-video-row').length > 0 || /没有可显示的内容|No content available|No videos available|没有符合条件的视频/i.test(document.querySelector('ytcp-video-section-content')?.innerText || ''))`).catch(() => false);
+        if (loaded) break;
+      }
+      if (!loaded) continue;
+      loadedTabs++;
+      // 只取状态和日期，不要简介
+      const rows = await evaluate(id, `[...document.querySelectorAll('ytcp-video-row')].filter(r=>r.innerText.includes(${JSON.stringify(title)})).map(r=>{const t=r.innerText.replace(/\\s+/g,' ');const st=(t.match(/已安排|定时|首播|公开|不公开|私享|草稿|待处理|Scheduled|Premiere|Public|Unlisted|Private|Draft|Processing/gi)||[]).join('/');const d=(t.match(/\\d{4}年\\d+月\\d+日|[A-Z][a-z]{2} \\d+, \\d{4}/)||[''])[0];const a=r.querySelector('a[href*="/video/"]');const vid=a?a.href.split('/video/')[1].split('/')[0]:'';const link=vid?(${JSON.stringify(sub)}==='videos/short'?' https://www.youtube.com/shorts/'+vid:' https://youtu.be/'+vid):'';return (st||'状态未知')+(d?' '+d:'')+link})`).catch(() => []);
+      for (const row of rows) {
+        if (!seen.has(row)) { seen.add(row); found.push(row); }
+      }
+    }
+    return loadedTabs ? found : null;
   }, { wait: 9000 });
 }
 

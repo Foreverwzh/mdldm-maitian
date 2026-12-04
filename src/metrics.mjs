@@ -74,10 +74,23 @@ export const collectors = {
     return n && { views: num(n.views), likes: num(n.likes), comments: num(n.comments), shares: num(n.shares), extra: { 推荐: num(n.recommend) } };
   },
   async youtube({ url, p }) {
-    const id = idOf(url, /youtu\.be\/([\w-]+)/);
+    const id = idOf(url, /(?:youtu\.be\/|youtube\.com\/(?:shorts\/|watch\?v=|embed\/))([\w-]+)/);
+    const tabs = /\/shorts\//i.test(url || '') || /#shorts\b/i.test(p?.title || '') ? ['videos/short', 'videos/upload'] : ['videos/upload', 'videos/short'];
     const c = await withTab('https://studio.youtube.com/', async (t) => {
-      await evaluate(t, `(location.href = location.href.replace(/(\\/channel\\/[^/]+).*/, '$1/videos/upload'), 1)`); await sleep(10000);
-      return evaluate(t, `(()=>{const r=[...document.querySelectorAll('ytcp-video-row')].find(r=>{const a=r.querySelector('a[href*="/video/"]');return (${J(id)}&&a&&a.href.includes(${J(id)}))||((r.querySelector('#video-title')||{}).innerText||'').trim()===${J(p.title)}});if(!r)return null;const g=(k)=>((r.querySelector('.tablecell-'+k)||{}).innerText||'').trim();return {views:g('views'),comments:g('comments'),likes:g('likes')}})()`);
+      const base = await evaluate(t, `location.href`).catch(() => '');
+      const m = base.match(/(\/channel\/[^/?]+)/);
+      if (!m) return null;
+      for (const sub of tabs) {
+        await evaluate(t, `(location.href = 'https://studio.youtube.com${m[1]}/${sub}', 1)`);
+        for (let i = 0; i < 10; i++) {
+          await sleep(1500);
+          const ready = await evaluate(t, `location.pathname.includes(${J('/' + sub)}) && (document.querySelectorAll('ytcp-video-row').length > 0 || /没有可显示的内容|No content available|No videos available|没有符合条件的视频/i.test(document.querySelector('ytcp-video-section-content')?.innerText || ''))`).catch(() => false);
+          if (ready) break;
+        }
+        const hit = await evaluate(t, `(()=>{const r=[...document.querySelectorAll('ytcp-video-row')].find(r=>{const a=r.querySelector('a[href*="/video/"]');return (${J(id)}&&a&&a.href.includes(${J(id)}))||((r.querySelector('#video-title')||{}).innerText||'').trim()===${J(p.title)}});if(!r)return null;const g=(k)=>((r.querySelector('.tablecell-'+k)||{}).innerText||'').trim();return {views:g('views'),comments:g('comments'),likes:g('likes')}})()`).catch(() => null);
+        if (hit) return hit;
+      }
+      return null;
     }, { wait: 9000 });
     return c && { views: num(c.views), comments: num(c.comments), likes: num(c.likes) };
   },
