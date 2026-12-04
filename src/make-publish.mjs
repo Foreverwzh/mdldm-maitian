@@ -23,8 +23,10 @@ const { validate } = await import(pathToFileURL(join(pluginDir(), 'lib', 'bundle
 
 const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : null; };
+const flag = (k) => { const i = args.indexOf(k); if (i < 0) return false; args.splice(i, 1); return true; };
 const require_ = opt('--require') || process.env.PUBLISH_REQUIRE_TAG || '';   // 每个平台必带的标签（比如账号名），可不填
 const scheduleArg = opt('--schedule');
+const aiDisclosureArg = flag('--ai-disclosure') ? true : (flag('--no-ai-disclosure') ? false : null);
 const [mdPath, dir] = args;
 if (!mdPath || !dir) { console.error('用法：node tools/make-publish.mjs <发布素材.md> <工程目录> [--require 标签] [--schedule "YYYY-MM-DD HH:mm"]'); process.exit(2); }
 
@@ -62,6 +64,8 @@ const episode = +(header('序号') || 0) || undefined;
 
 let schedule = scheduleArg || header('定时发布');
 if (schedule && !/T/.test(schedule)) schedule = schedule.trim().replace(' ', 'T') + ':00+08:00';
+const aiHeader = (header('AI声明') || '').trim().toLowerCase();
+const aiDisclosure = aiDisclosureArg !== null ? aiDisclosureArg : /^(是|true|yes|1|on|开启)$/.test(aiHeader);
 
 // 工程目录里的文件
 const files = [];
@@ -150,6 +154,7 @@ const out = {
   ...(files.includes('字幕.srt') ? { subtitle: '字幕.srt' } : {}),
   requiredTags: require_ ? [require_] : [],
   ...(schedule ? { schedule } : {}),
+  ...(aiDisclosure ? { aiDisclosure: true } : {}),
   covers,
   platforms,
 };

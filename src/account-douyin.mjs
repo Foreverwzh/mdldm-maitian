@@ -11,8 +11,9 @@ const SCROLL = `(() => {
   if (box) { box.scrollTop = box.scrollHeight; return String(box.className).slice(0, 60); }
   window.scrollTo(0, document.body.scrollHeight); return 'window';
 })()`;
+const CARD = '[class*=video-card-info],[class*=video-card-v2],[class*=creator-work-card-]';
 const readPage = `(() => {
-  const cards = [...document.querySelectorAll('[class*=video-card-info]')], text = document.body.innerText || '';
+  const cards = [...document.querySelectorAll(${JSON.stringify(CARD)})], text = document.body.innerText || '';
   if (!cards.length) {
     if (/扫码登录|登录后查看|请先登录/.test(text)) return {error:'请先登录抖音'};
     if (/暂无作品|暂无视频|还没有作品/.test(text)) return {videos:[], signature:'empty', finished:true};

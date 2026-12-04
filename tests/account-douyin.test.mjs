@@ -46,7 +46,9 @@ async function fixture(t, pages) {
     }, document: {
       body: { innerText: page.text || '', scrollHeight: 3000 },
       querySelectorAll: selector => {
-        if (String(selector).includes('video-card-info')) return cards;
+        const sel = String(selector);
+        const matchKey = page.cardSelectorKey || 'video-card-info';
+        if (sel.includes(matchKey)) return cards;
         if (selector === '*') return [decoy, listBox].filter(Boolean);
         return [];
       },
@@ -168,4 +170,12 @@ test('Douyin scrolls the window when list-scroll is missing', async t => {
 test('Douyin rejects blank or boolean metric values instead of inventing counts', async t => {
   const api = await fixture(t, [{ videos: [{ ...video('101', 5), statistics: { play_count: '' } }], next: false }]);
   await assert.rejects(api.collectDouyinVideos(), /统计数据格式/);
+});
+
+test('Douyin supports redesigned video-card-v2 and creator-work-card- selectors', async t => {
+  for (const cardSelectorKey of ['video-card-v2', 'creator-work-card-']) {
+    const api = await fixture(t, [{ videos: [video('601', 91)], next: false, cardSelectorKey }]);
+    const rows = await api.collectDouyinVideos();
+    assert.deepEqual(rows.map(r => [r.id, r.views]), [['601', 91]]);
+  }
 });
